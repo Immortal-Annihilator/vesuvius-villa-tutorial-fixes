@@ -1,0 +1,221 @@
+--- a/scrollprize.org/scripts/genGetStartedReal.py
++++ b/scrollprize.org/scripts/genGetStartedReal.py
+@@ -55,6 +55,7 @@
+ import argparse
+ import json
+ import sys
++from math import floor
+ from pathlib import Path
+ 
+ import numpy as np
+@@ -108,17 +109,49 @@
+     return np.array(pts, dtype=np.float64), np.array(us), np.array(vs)
+ 
+ 
+-def fetch_plane_cached(vol, level, zi):
+-    """One full z-plane of a zarr level, cached to /tmp (S3 is slow)."""
+-    import tempfile
+-
+-    cache = Path(tempfile.gettempdir()) / f"gs_plane_l{level}_z{zi}.npy"
+-    if cache.exists():
++def cache_path(args, family, *selection):
++    """Reuse only an explicitly versioned volume and the same ordered selection."""
++    if not getattr(args, "cache_revision", None):
++        return None
++    import hashlib, tempfile
++
++    source = args.volume
++    if not source.startswith("s3://"):
++        # Zarr can collapse ".." before following symlinks. Resolving alone
++        # can therefore give two different stores the same cache key.
++        path = Path(source)
++        base = None if path.is_absolute() else str(Path.cwd())
++        source = [source, base, str(path.resolve())]
++    key = json.dumps([source, args.cache_revision, *selection]).encode()
++    return Path(tempfile.gettempdir()) / f"gs_v5_{family}_{hashlib.sha256(key).hexdigest()}.npy"
++
++
++def fetch_plane_cached(vol, level, zi, *, cache_args = None):
++    """One full z-plane, optionally cached for the selected volume revision."""
++    cache = cache_path(cache_args, "plane", level, zi)
++    if cache is not None and cache.exists():
+         return np.load(cache)
+     print(f"fetching level-{level} plane z={zi} …")
+     plane = np.asarray(vol[zi])
+-    np.save(cache, plane)
++    if cache is not None:
++        np.save(cache, plane)
+     return plane
++
++
++def read_xy(source, y0, y1, x0, x1, *, zi = None):
++    """Keep the requested half-open XY grid. Fill outside the array with zero."""
++    h, w = source.shape[-2:]
++    if y1 <= y0 or x1 <= x0:
++        raise ValueError("empty XY window")
++    top, bottom = max(0, y0), min(h, y1)
++    left, right = max(0, x0), min(w, x1)
++    if top >= bottom or left >= right:
++        return np.zeros((y1 - y0, x1 - x0), dtype = source.dtype)
++    key = (slice(top, bottom), slice(left, right))
++    block = np.asarray(source[key if zi is None else (zi,) + key])
++    if (top, bottom, left, right) == (y0, y1, x0, x1):
++        return block
++    return np.pad(block, ((top - y0, y1 - bottom), (left - x0, x1 - right)))
+ 
+ 
+ def normalize_u8(a, lo_pct=1, hi_pct=99):
+@@ -226,7 +259,7 @@
+         bx1 = by1 = -np.inf
+         for z0 in zs:
+             zi = int(round(z0 / sds))
+-            plane = fetch_plane_cached(slice_vol, args.slice_level, zi)
++            plane = fetch_plane_cached(slice_vol, args.slice_level, zi, cache_args = args)
+             planes_px[z0] = plane
+             ys, xs = np.where(plane > 0)
+             by0, by1 = min(by0, ys.min()), max(by1, ys.max())
+@@ -273,9 +306,9 @@
+         }
+         if args.full_slice:
+             zi = int(round(z0 / sds))
+-            x0i, y0i = int(cx0 / sds), int(cy0 / sds)
++            x0i, y0i = floor(cx0 / sds), floor(cy0 / sds)
+             n = int(round(side / sds))
+-            plane = planes_px[z0][y0i : y0i + n, x0i : x0i + n]
++            plane = read_xy(planes_px[z0], y0i, y0i + n, x0i, x0i + n)
+             a = np.clip((plane.astype(np.float32) - lo) / max(1e-6, hi - lo), 0, 1)
+             img = Image.fromarray((a * 255).astype(np.uint8)).resize(
+                 (S, S), Image.LANCZOS
+@@ -283,9 +316,9 @@
+             img.save(out / name_img, "WEBP", quality=args.slice_quality, method=6)
+         elif vol is not None:
+             zi = int(round(z0 / ds))
+-            y0i, y1i = int(cy0 / ds), int((cy0 + side) / ds)
+-            x0i, x1i = int(cx0 / ds), int((cx0 + side) / ds)
+-            plane = np.asarray(vol[zi, y0i:y1i, x0i:x1i])
++            y0i, y1i = floor(cy0 / ds), floor((cy0 + side) / ds)
++            x0i, x1i = floor(cx0 / ds), floor((cx0 + side) / ds)
++            plane = read_xy(vol, y0i, y1i, x0i, x1i, zi = zi)
+             img = Image.fromarray(normalize_u8(plane)).resize((S, S), Image.LANCZOS)
+             img.save(out / name_img, "WEBP", quality=80, method=6)
+         else:
+@@ -301,24 +334,16 @@
+             dx0 = (dx0 + dx1 - dside) / 2
+             dy0 = (dy0 + dy1 - dside) / 2
+             zi = int(round(z0 / dds))
+-            import tempfile, hashlib
+-
+-            key = hashlib.md5(
+-                f"det|{args.detail_level}|{zi}|{dx0:.0f}|{dy0:.0f}|{dside:.0f}".encode()
+-            ).hexdigest()[:16]
+-            cache = Path(tempfile.gettempdir()) / f"gs_detail_{key}.npy"
+-            if cache.exists():
++            y0i, y1i = floor(dy0 / dds), floor((dy0 + dside) / dds)
++            x0i, x1i = floor(dx0 / dds), floor((dx0 + dside) / dds)
++            cache = cache_path(args, "detail", args.detail_level, zi, y0i, y1i, x0i, x1i)
++            if cache is not None and cache.exists():
+                 det = np.load(cache)
+             else:
+                 print(f"fetching detail {name} z={zi} …")
+-                det = np.asarray(
+-                    detail_vol[
+-                        zi,
+-                        int(dy0 / dds) : int((dy0 + dside) / dds),
+-                        int(dx0 / dds) : int((dx0 + dside) / dds),
+-                    ]
+-                )
+-                np.save(cache, det)
++                det = read_xy(detail_vol, y0i, y1i, x0i, x1i, zi = zi)
++                if cache is not None:
++                    np.save(cache, det)
+             a = np.clip((det.astype(np.float32) - lo) / max(1e-6, hi - lo), 0, 1)
+             D = args.detail_size
+             dimg = f"detail_{name}.webp"
+@@ -378,7 +403,7 @@
+         print(f"render volume open: shape={rvol.shape}, downsample={rds}x")
+         rw = args.render_window or w
+         xr, yr, zr = (window_slice(a, rw) for a in (x, y, z))
+-        rmaps = render_offsets_from_volume(xr, yr, zr, offs, RW, RH, rvol, rds)
++        rmaps = render_offsets_from_volume(xr, yr, zr, offs, RW, RH, rvol, rds, cache_args = args)
+         lo, hi = np.percentile(np.concatenate([m.ravel() for m in rmaps.values()]), [1, 99])
+         for o in offs:
+             a = np.clip((rmaps[o] - lo) / max(1e-6, hi - lo), 0, 1)
+@@ -455,10 +480,10 @@
+     print(f"seg manifest written -> {out}")
+ 
+ 
+-def render_offsets_from_volume(xw, yw, zw, offsets, RW, RH, vol, ds):
++def render_offsets_from_volume(xw, yw, zw, offsets, RW, RH, vol, ds, *, cache_args = None):
+     """Sample the volume at surface + offset*normal on an (RH, RW) grid.
+ 
+-    One box fetch covers all offsets (cached), then nearest-neighbor
++    One box fetch covers all offsets (optionally cached), then nearest-neighbor
+     gathers per offset. Offsets are in FULL-RES voxels.
+     """
+     def up(a):
+@@ -480,18 +505,17 @@
+     x1 = min(vol.shape[2], int(hi3[0]) + 2)
+     y1 = min(vol.shape[1], int(hi3[1]) + 2)
+     z1 = min(vol.shape[0], int(hi3[2]) + 2)
+-    import hashlib, tempfile
+-
+-    key = hashlib.md5(f"ro|{ds}|{z0}:{z1}|{y0}:{y1}|{x0}:{x1}".encode()).hexdigest()[:16]
+-    cache = Path(tempfile.gettempdir()) / f"gs_rocrop_{key}.npy"
+-    if cache.exists():
++    cache = cache_path(cache_args, "rocrop", getattr(cache_args, "render_level", None),
++                       ds, z0, z1, y0, y1, x0, x1)
++    if cache is not None and cache.exists():
+         sub = np.load(cache)
+         print(f"render box loaded from cache {cache}")
+     else:
+         print(f"fetching render box z {z0}:{z1} y {y0}:{y1} x {x0}:{x1} "
+               f"({(z1 - z0) * (y1 - y0) * (x1 - x0) / 1e6:.0f} Mvox)")
+         sub = np.asarray(vol[z0:z1, y0:y1, x0:x1])
+-        np.save(cache, sub)
++        if cache is not None:
++            np.save(cache, sub)
+ 
+     out = {}
+     for o in offsets:
+@@ -633,13 +657,14 @@
+     y0, y1 = yi[valid].min(), yi[valid].max() + 1
+     x0, x1 = xi[valid].min(), xi[valid].max() + 1
+     print(f"texture bounds: z {z0}:{z1}  y {y0}:{y1}  x {x0}:{x1}")
+-    import hashlib, tempfile
+-    key = hashlib.md5(
+-        (f"points-v2|{args.volume}|{args.volume_level}|{w}|{step}|"
+-         f"{args.z_band}|{args.upsample_v}").encode()
+-    ).hexdigest()[:16]
+-    cache = Path(tempfile.gettempdir()) / f"gs_ttpoints_{key}.npy"
+-    if cache.exists():
++    cache = None
++    if getattr(args, "cache_revision", None):
++        import hashlib
++        points = hashlib.sha256()
++        for axis in (zi, yi, xi):
++            points.update(np.asarray(axis[valid], dtype = "<i8"))
++        cache = cache_path(args, "ttpoints", args.volume_level, points.hexdigest())
++    if cache is not None and cache.exists():
+         samples = np.load(cache)
+         print(f"texture samples loaded from cache {cache}")
+     else:
+@@ -675,7 +700,8 @@
+                 samples[idx] = block[zv[idx] - zs, yv[idx] - ys, xv[idx] - xs]
+                 if j % 100 == 0:
+                     print(f"  texture chunks {j}/{len(cuts) - 1}")
+-        np.save(cache, samples)
++        if cache is not None:
++            np.save(cache, samples)
+     tex = np.zeros(zw.shape, np.float32)
+     tex[valid] = samples
+     lo, hi = np.percentile(tex[valid], [2, 98])
+@@ -1091,6 +1117,9 @@
+                     help="dim points by up to this fraction with camera depth: the far side recedes and the winding gaps pop")
+     pt.add_argument("--plane-min-gap-px", type=float, default=0,
+                     help="minimum tile-px gap between plane ring centers in the manifest (the middle ring stays put; the others are faked outward so all three are visible and tappable)")
++    for parser in (ps, pt):
++        parser.add_argument("--cache-revision",
++                            help="Reuse reads for this volume revision. Change when volume data change. The default skips caching.")
+ 
+     pu = sub.add_parser("unroll", help="export decimated 3D grid for the unroll animation")
+     add_common(pu)
