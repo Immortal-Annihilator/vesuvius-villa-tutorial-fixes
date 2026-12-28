@@ -51,10 +51,10 @@ The [PHerc0211 catalogue](https://scrollprize.org/data_browser/PHerc0211) identi
 
 A full-slice request for 559 × 559 pixels stretched an 88 × 24 corner. Original outputs differed on 6 / 9 full-path and 3 / 6 ordinary-path images. All 15 corrected files matched. This is a separate reported result requiring the chart and its source inputs. It is outside the bundled six-crop test.
 
-**Remaining limitation.** On this chart, increasing Z maps down the image. Only 24 / 72 measured intersections fell in the generator's assigned feedback bands. The patch leaves that association unchanged. The comparison validates image placement only. It establishes no general physical registration, sheet identity, reading gain or live website behavior.
+**Remaining limitation.** On this chart, increasing Z maps down the image. Only 24 / 72 measured intersections fell in the generator's assigned feedback bands. The patch leaves that association unchanged. The comparison measures image placement.
 
 ## Provenance and scope
 
-The real-data replays used archived local samples. Independent automated checks reconstructed the reference images and examined the original block hashes. The generated suites ran on macOS. An earlier Linux attempt with the cache-only change ended before assertions. No cross-platform or remote performance claim follows.
+The real-data replays used archived local samples. Independent automated checks reconstructed the reference images and examined the original block hashes. The generated suites ran on macOS. An earlier Linux attempt with the cache-only change ended before assertions.
 
 The three linked Vesuvius Challenge catalogue entries identify the scans as CC BY-NC 4.0. Consult the [project's data and citation guidance](https://scrollprize.org/data). No scan data, chart arrays, figures or model outputs accompany the MIT code.

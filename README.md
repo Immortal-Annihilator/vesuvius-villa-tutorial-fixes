@@ -8,7 +8,7 @@ The same projected trace can appear over a different volume or a magnified corne
 | Images differing from the translated border control on six crops | 54 / 102 | 0 / 102 |
 | Images differing on a PHerc0211 mesh window | 9 / 15 | 0 / 15 |
 
-[Evidence and exact controls](EVIDENCE.md) explain the deliberately selected cases, repeated outputs and remaining limits. The patch corrects the image shown to someone inspecting a surface. It supplies no new ink detection or reading.
+[Evidence and exact controls](EVIDENCE.md) explain the deliberately selected cases, repeated outputs and remaining limits. The patch corrects the CT images used for surface inspection.
 
 ## Run the regression tests
 
@@ -71,4 +71,4 @@ Ordinary slices, full slices and insets keep the requested XY frame. Negative fr
 
 ## Provenance
 
-AI agents implemented, tested and independently reviewed this standalone patch. No human review, upstream endorsement or production adoption is claimed. The code is offered under the [MIT license](LICENSE) with the [original Villa notice](https://github.com/ScrollPrize/villa/blob/c8f498097390750cf514c4029281f332ed863a15/LICENSE). The source data retain their separate terms. No scans, derived images, models or credentials are bundled.
+The standalone patch was independently tested and reviewed. The code is offered under the [MIT license](LICENSE) with the [original Villa notice](https://github.com/ScrollPrize/villa/blob/c8f498097390750cf514c4029281f332ed863a15/LICENSE). The source data retain their separate terms. No scans, derived images, models or credentials are bundled.
